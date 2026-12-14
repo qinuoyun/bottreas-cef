@@ -23,7 +23,7 @@
 # Written for bash 3.2 (macOS runners) and Git Bash (Windows runners).
 set -euo pipefail
 
-PLATFORM="${PLATFORM:?PLATFORM is required: macosarm64, macosx64 or windows64}"
+PLATFORM="${PLATFORM:?PLATFORM is required: macosarm64, macosx64, windows64 or linux64}"
 CEF_VERSION="${CEF_VERSION:?CEF_VERSION is required}"
 SHORT_VERSION="${CEF_VERSION%%+*}"                 # 156.0.31
 CHROMIUM_VERSION="${CEF_VERSION##*+chromium-}"     # 156.0.8078.100
@@ -37,15 +37,18 @@ case "$PLATFORM" in
   macosarm64) ARCH_FLAG=--arm64-build; OUT_CONFIG=Release_GN_arm64; ARCH_ENV=CEF_ENABLE_ARM64 ;;
   macosx64) ARCH_FLAG=--x64-build; OUT_CONFIG=Release_GN_x64; ARCH_ENV=CEF_ENABLE_AMD64 ;;
   windows64) ARCH_FLAG=--x64-build; OUT_CONFIG=Release_GN_x64; ARCH_ENV=CEF_ENABLE_AMD64 ;;
+  linux64) ARCH_FLAG=--x64-build; OUT_CONFIG=Release_GN_x64; ARCH_ENV=CEF_ENABLE_AMD64 ;;
   *) echo "Unknown PLATFORM $PLATFORM" >&2; exit 2 ;;
 esac
 IS_WINDOWS=false
+IS_LINUX=false
 if [[ "$PLATFORM" == windows64 ]]; then IS_WINDOWS=true; fi
+if [[ "$PLATFORM" == linux64 ]]; then IS_LINUX=true; fi
 
 # The same path in every job: the build files refer to it. On Windows a short
 # path keeps clear of the 260-character path limit, and prepare puts it on the
 # drive with the most room (CEF_WORK, through GITHUB_ENV).
-if $IS_WINDOWS; then WORK="${CEF_WORK:-/c/cef}"; else WORK="$HOME/cef"; fi
+if $IS_WINDOWS; then WORK="${CEF_WORK:-/c/cef}"; else WORK="${CEF_WORK:-$HOME/cef}"; fi
 SRC="$WORK/chromium/src"
 OUT="$SRC/out/$OUT_CONFIG"
 NINJA="$SRC/third_party/ninja/ninja"
@@ -85,7 +88,9 @@ disk() {
 }
 
 cpus() {
-  if $IS_WINDOWS; then echo "${NUMBER_OF_PROCESSORS:-4}"; else sysctl -n hw.ncpu; fi
+  if $IS_WINDOWS; then echo "${NUMBER_OF_PROCESSORS:-4}"
+  elif $IS_LINUX; then nproc
+  else sysctl -n hw.ncpu; fi
 }
 
 sha256() {
@@ -106,6 +111,8 @@ gn_defines() {
   defines="$defines treat_warnings_as_errors=false"
   # Official builds use PGO profiles; without them they must be turned off.
   if [[ "${CEF_PGO:-true}" != true ]]; then defines="$defines chrome_pgo_phase=0"; fi
+  # Linux: use the system toolchain, enable X11 (CEF on Linux uses X11 by default).
+  if $IS_LINUX; then defines="$defines use_sysroot=false"; fi
   # Later values win, so the workflow input can override any of the above.
   echo "$defines ${GN_DEFINES_EXTRA:-}"
 }
@@ -115,6 +122,9 @@ prepare() {
   if $IS_WINDOWS; then
     free_disk_windows
     use_roomiest_drive
+  elif $IS_LINUX; then
+    install_linux_deps
+    free_disk_linux
   else
     # Spotlight would index the tens of GB the build writes.
     sudo mdutil -a -i off > /dev/null 2>&1 || true
@@ -219,6 +229,27 @@ free_disk_mac() {
   done
 }
 
+# Chromium on Linux needs these build dependencies.
+install_linux_deps() {
+  sudo apt-get update -qq
+  # CEF's build/install-build-deps.sh installs what Chromium needs; this is the
+  # minimal set that the script does not cover or that the runner image lacks.
+  sudo apt-get install -y -qq \
+    lsb-release libglib2.0-dev libgtk-3-dev libnss3-dev libatk-bridge2.0-dev \
+    libcups2-dev libxcomposite-dev libxdamage-dev libxrandr-dev libgbm-dev \
+    libpango1.0-dev libasound2-dev libpulse-dev libdbus-1-dev libxss-dev \
+    libxtst-dev libxkbcommon-dev
+}
+
+free_disk_linux() {
+  local tool
+  sudo rm -rf /usr/local/.ghcup /usr/local/lib/android /usr/share/dotnet \
+    /opt/hostedtoolcache/CodeQL 2> /dev/null || true
+  for tool in "${RUNNER_TOOL_CACHE:-/opt/hostedtoolcache}"/*; do
+    if [[ "$(basename "$tool")" != Python ]]; then sudo rm -rf "$tool" 2> /dev/null || true; fi
+  done
+}
+
 fetch() {
   echo "CEF $CEF_VERSION for $PLATFORM: branch $CEF_BRANCH, commit $CEF_COMMIT"
   mkdir -p "$WORK"
@@ -245,6 +276,11 @@ fetch() {
   [[ "$actual" == "$CEF_VERSION" ]] || fail "The checkout is CEF $actual, not $CEF_VERSION."
 
   ensure_windows_sdk
+
+  # Chromium's own build-dependency installer covers the full set on Linux.
+  if $IS_LINUX && [[ -f "$SRC/build/install-build-deps.sh" ]]; then
+    "$SRC/build/install-build-deps.sh" --no-prompt --no-chromeos-fonts --no-arm --no-nacl || true
+  fi
 
   # What automate-git.py does before it builds: translate CEF's API files,
   # apply CEF's patches to Chromium, write args.gn and run gn gen. Only the

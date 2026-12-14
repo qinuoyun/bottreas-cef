@@ -1,5 +1,5 @@
 name: CEF with codecs
-run-name: CEF ${{ inputs.cef_version || '156.0.31+ge603d97+chromium-156.0.8078.100' }} with codecs (${{ inputs.platforms }})
+run-name: "CEF ${{ inputs.cef_version || '156.0.31+ge603d97+chromium-156.0.8078.100' }} with codecs (${{ inputs.platforms }})"
 
 # Builds CEF from source with the proprietary codecs (H.264, AAC, HEVC) that
 # the official builds leave out on purpose
@@ -20,8 +20,8 @@ on:
         description: CEF version, as in the official archive name
         default: "156.0.31+ge603d97+chromium-156.0.8078.100"
       platforms:
-        description: Platforms to build, comma-separated (macosarm64, macosx64, windows64)
-        default: "macosarm64,macosx64,windows64"
+        description: Platforms to build, comma-separated (macosarm64, macosx64, windows64, linux64)
+        default: "macosarm64,macosx64,windows64,linux64"
       cef_branch:
         description: CEF branch; empty = the Chromium build number in the version (8078)
         default: ""
@@ -90,6 +90,20 @@ jobs:
     with:
       platform: windows64
       runner: windows-2025
+      cef_version: ${{ inputs.cef_version || '156.0.31+ge603d97+chromium-156.0.8078.100' }}
+      cef_branch: ${{ inputs.cef_branch }}
+      cef_commit: ${{ inputs.cef_commit }}
+      gn_defines: ${{ inputs.gn_defines }}
+      pgo: ${{ inputs.pgo }}
+      resume_run: ${{ inputs.resume_run }}
+      resume_part: ${{ inputs.resume_part }}
+
+  linux64:
+    if: contains(inputs.platforms, 'linux64')
+    uses: ./.github/workflows/cef-platform.yml
+    with:
+      platform: linux64
+      runner: ubuntu-24.04
       cef_version: ${{ inputs.cef_version || '156.0.31+ge603d97+chromium-156.0.8078.100' }}
       cef_branch: ${{ inputs.cef_branch }}
       cef_commit: ${{ inputs.cef_commit }}
