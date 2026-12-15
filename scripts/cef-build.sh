@@ -239,7 +239,7 @@ install_linux_deps() {
     libcups2-dev libxcomposite-dev libxdamage-dev libxrandr-dev libgbm-dev \
     libpango1.0-dev libasound2-dev libpulse-dev libdbus-1-dev libxss-dev \
     libxtst-dev libxkbcommon-dev libpipewire-0.3-dev libx11-xcb-dev \
-    libkrb5-dev
+    libkrb5-dev libva-dev
 }
 
 free_disk_linux() {
