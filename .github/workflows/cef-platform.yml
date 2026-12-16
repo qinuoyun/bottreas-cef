@@ -112,6 +112,7 @@ jobs:
 
       - &distrib
         name: Make the minimal distribution
+        id: distrib
         if: steps.build.outputs.status == 'finished'
         run: scripts/cef-build.sh distrib
 
@@ -127,12 +128,17 @@ jobs:
 
       - &save
         name: Pack the build tree for the next job
-        if: steps.build.outputs.status == 'running'
+        id: save
+        # Also after a failed build or distribution, so that a fixed run can
+        # carry on from this tree (resume_run, resume_part).
+        if: >-
+          (success() && steps.build.outputs.status == 'running') ||
+          (failure() && (steps.build.outcome == 'failure' || steps.distrib.outcome == 'failure'))
         run: scripts/cef-build.sh save
 
       - &upload-state
         name: Upload the build tree
-        if: steps.build.outputs.status == 'running'
+        if: ${{ !cancelled() && steps.save.outcome == 'success' }}
         uses: actions/upload-artifact@v4
         with:
           name: cef-state-${{ inputs.platform }}-${{ env.PART }}
