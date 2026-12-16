@@ -231,15 +231,43 @@ free_disk_mac() {
 
 # Chromium on Linux needs these build dependencies.
 install_linux_deps() {
+  # The build uses the runner's headers (use_sysroot=false), so the runner needs
+  # what Chromium's sysroot has: the -dev packages of DEBIAN_PACKAGES in
+  # build/linux/sysroot_scripts/sysroot_creator.py, plus what gn gen asks for.
+  local wanted package available=""
+  wanted="lsb-release libglib2.0-dev libatk-bridge2.0-dev libxcomposite-dev
+    libxdamage-dev libxrandr-dev libpango1.0-dev libdbus-1-dev libxtst-dev
+    libxkbcommon-dev libudev-dev libdrm-dev libatspi2.0-dev libcairo2-dev
+    libasound2-dev libavformat-dev libbluetooth-dev libcap-dev libcolord-dev
+    libcups2-dev libcupsimage2-dev libcurl4-gnutls-dev libdbusmenu-glib-dev
+    libdeflate-dev libelf-dev libflac-dev libgbm-dev libgcrypt20-dev
+    libgnutls28-dev libgtk-3-dev libgtk-4-dev libinput-dev libjbig-dev
+    libjpeg-dev libjsoncpp-dev libkrb5-dev liblcms2-dev liblzma-dev
+    libminizip-dev libmtdev-dev libncurses-dev libnss3-dev libopus-dev
+    libpam0g-dev libpci-dev libpipewire-0.3-dev libpulse-dev libre2-dev
+    libsnappy-dev libspeechd-dev libssl-dev libsystemd-dev libtiff-dev
+    libutempter-dev libva-dev libvpx-dev libwayland-egl-backend-dev libwebp-dev
+    libx11-xcb-dev libxcb-dri2-0-dev libxcb-dri3-dev libxcb-glx0-dev
+    libxcb-image0-dev libxcb-present-dev libxcb-render-util0-dev libxcb-util-dev
+    libxshmfence-dev libxslt1-dev libxss-dev libxt-dev libxxf86vm-dev
+    mesa-common-dev"
   sudo apt-get update -qq
-  # CEF's build/install-build-deps.sh installs what Chromium needs; this is the
-  # minimal set that the script does not cover or that the runner image lacks.
-  sudo apt-get install -y -qq \
-    lsb-release libglib2.0-dev libgtk-3-dev libnss3-dev libatk-bridge2.0-dev \
-    libcups2-dev libxcomposite-dev libxdamage-dev libxrandr-dev libgbm-dev \
-    libpango1.0-dev libasound2-dev libpulse-dev libdbus-1-dev libxss-dev \
-    libxtst-dev libxkbcommon-dev libpipewire-0.3-dev libx11-xcb-dev \
-    libkrb5-dev libva-dev libudev-dev libpci-dev
+  for package in $wanted; do
+    if apt-cache show "$package" > /dev/null 2>&1; then
+      available="$available $package"
+    else
+      echo "::warning::No package $package on this runner."
+    fi
+  done
+  sudo apt-get install -y -qq $available
+}
+
+# Chromium's own installer has the full list of build dependencies. Every job
+# is a new runner, so it runs in each of them, once the tree is there.
+install_chromium_deps() {
+  $IS_LINUX || return 0
+  "$SRC/build/install-build-deps.sh" --no-prompt --no-chromeos-fonts --no-arm --no-nacl \
+    || echo "::warning::build/install-build-deps.sh failed; headers may be missing."
 }
 
 free_disk_linux() {
@@ -278,10 +306,7 @@ fetch() {
 
   ensure_windows_sdk
 
-  # Chromium's own build-dependency installer covers the full set on Linux.
-  if $IS_LINUX && [[ -f "$SRC/build/install-build-deps.sh" ]]; then
-    "$SRC/build/install-build-deps.sh" --no-prompt --no-chromeos-fonts --no-arm --no-nacl || true
-  fi
+  install_chromium_deps
 
   # What automate-git.py does before it builds: translate CEF's API files,
   # apply CEF's patches to Chromium, write args.gn and run gn gen. Only the
@@ -415,6 +440,7 @@ restore() {
   if (( rc != 0 )); then relink "$errors" || fail "tar failed (exit $rc)."; fi
   [[ -d "$OUT" ]] || fail "The unpacked tree has no $OUT."
   ensure_windows_sdk
+  install_chromium_deps
   echo "Disk: $(disk)"
 }
 
